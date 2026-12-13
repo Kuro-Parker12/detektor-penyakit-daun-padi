@@ -1,124 +1,52 @@
-# Rice Leaf Disease Detector (Project 4)
+# Dataset Guide (`data/`)
 
-A modular, reproducible computer vision pipeline and web application for classifying rice leaf diseases from leaf photographs. The repository pairs an interpretable classical ML baseline (color, spatial, and edge features) with a PyTorch transfer-learning CNN, unified evaluation reporting, and a Streamlit decision-support UI.
+## Expected Directory Layout
 
-> **Decision Support Disclaimer:** Model predictions are intended solely for preliminary screening and decision support—not as a standalone agronomic diagnosis. Always confirm disease identification and treatment decisions with a qualified agronomist or agricultural extension specialist.
-
-## Project Structure
+Place raw labeled rice leaf images under `data/raw/` using one subdirectory per class:
 
 ```text
-rice-leaf-disease-detector/
-├── data/
-│   ├── raw/                  # Place labeled <class_name>/ image folders here
-│   ├── processed/            # Auto-generated splits_manifest.csv
-│   └── README.md
-├── src/
-│   ├── config.py             # Shared paths, hyperparameters, seed utilities
-│   ├── baseline/
-│   │   └── train_baseline.py # Color/texture feature baseline (scikit-learn)
-│   ├── models/
-│   │   ├── fetch_dataset.py  # Automated open dataset download & validation
-│   │   ├── dataset.py        # Image validation, preprocessing, stratified splits, DataLoaders
-│   │   ├── train_cv.py       # Transfer-learning CNN training (PyTorch + torchvision)
-│   │   └── predict.py        # Inference wrapper and CLI
-│   ├── evaluation/
-│   │   └── evaluate.py       # Baseline vs. CV metrics & confusion matrices
-│   └── app/
-│       └── app.py            # Streamlit web interface
-├── notebooks/                # Exploratory analysis notebooks
-├── tests/
-│   └── test_pipeline.py      # Unit & end-to-end smoke tests (pytest)
-├── docs/
-│   └── architecture_notes.md # Design rationale, diagrams, limitations
-├── .gitignore
-├── requirements.txt
+data/
+├── raw/
+│   ├── Bacterial_Leaf_Blight/
+│   │   ├── img_001.jpg
+│   │   └── ...
+│   ├── Brown_Spot/
+│   ├── Healthy/
+│   └── Leaf_Blast/
+├── processed/
+│   └── splits_manifest.csv   # Generated automatically by the pipeline
 └── README.md
 ```
 
-## Local Setup
+> **Note:** The class names above are illustrative examples. `src/models/dataset.py` automatically discovers sorted subdirectories in `data/raw/`, or you can pin an explicit canonical class list by setting `DataConfig.expected_classes` in `src/config.py` once the dataset taxonomy is finalized.
 
-1. **Create and activate a virtual environment** (Python 3.10–3.12 recommended for PyTorch compatibility):
-   ```bash
-   python -m venv .venv
-   # Windows (PowerShell)
-   .venv\Scripts\Activate.ps1
-   # macOS / Linux
-   source .venv/bin/activate
-   ```
+## Supported Image Formats & Validation
 
-2. **Install dependencies:**
-   ```bash
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
+- Supported extensions: `.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`.
+- Before splitting or training, `validate_image_file()` in `src/models/dataset.py` verifies each file with Pillow (`Image.verify()` + RGB decode). Corrupted or unreadable images are logged and skipped gracefully instead of crashing training.
 
-3. **Prepare the dataset:**
-   Fetch and validate the open `Project-AgML/rice_leaf_disease_classification_bd` field dataset (773 images across 6 classes) automatically, or place your own labeled folders under `data/raw/<class_name>/` (see [data/README.md](data/README.md)):
-   ```bash
-   python -m src.models.fetch_dataset
-   ```
+## Train / Validation / Test Split Policy
 
-## Step-by-Step Usage
+- Default split ratios: **70% train / 15% validation / 15% test** (`DataConfig` in `src/config.py`), seeded with `random_seed = 42` and stratified by class whenever per-class counts permit.
+- Running either `python -m src.baseline.train_baseline` or `python -m src.models.train_cv` saves `data/processed/splits_manifest.csv`.
+- Subsequent runs reuse `splits_manifest.csv` automatically so the classical baseline and the deep learning CV model are trained and evaluated on the **exact same** samples. Pass `--force-resplit` to regenerate the manifest after adding or removing raw images.
 
-Run all commands from the `rice-leaf-disease-detector/` root directory:
+## Data Hygiene Checklist
 
-1. **Run automated tests (uses synthetic images, no dataset required):**
-   ```bash
-   pytest -v
-   ```
+- Remove exact or near-duplicate photographs before splitting so identical leaves do not leak across train and test sets.
+- If multiple photos were taken of the same plant/leaf from different angles, group them in the same split before finalizing `splits_manifest.csv`.
+- Verify lighting, focus, and label accuracy before freezing the benchmark split.
 
-2. **Train the classical baseline model** (also creates `data/processed/splits_manifest.csv` on first run):
-   ```bash
-   python -m src.baseline.train_baseline --classifier random_forest
-   ```
+## Dataset Provenance (Active Benchmark Dataset)
 
-3. **Train the transfer-learning CV model** (reuses the exact same train/val/test split):
-   ```bash
-   python -m src.models.train_cv --backbone resnet18 --epochs 10 --batch-size 32
-   ```
-   Optional flags: `--backbone mobilenet_v3_small`, `--backbone efficientnet_b0`, `--freeze-backbone`, `--lr 3e-4`, `--force-resplit`.
-
-4. **Evaluate and compare Baseline vs. CV model:**
-   ```bash
-   python -m src.evaluation.evaluate
-   ```
-   Outputs `comparison_summary.json`, `comparison_table.csv`, `evaluation_report.md`, and confusion matrix PNGs to `artifacts/evaluation/`.
-
-5. **Run CLI inference on a single image:**
-   ```bash
-   python -m src.models.predict --image path/to/rice_leaf.jpg
-   ```
-
-6. **Launch the Streamlit web app locally:**
-   ```bash
-   streamlit run src/app/app.py
-   ```
-
-## Experimental Results
-
-Observed held-out test-set results (`n = 116` test images from the 773-image, 6-class `Project-AgML/rice_leaf_disease_classification_bd` dataset, split 541 train / 116 val / 116 test with `seed=42`) recorded in [comparison_table.csv](artifacts/evaluation/comparison_table.csv):
-
-| Model | Configuration | Accuracy | Precision (Macro) | Recall (Macro) | F1-Score (Macro) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Baseline | Random Forest (`200` trees, RGB/HSV + spatial + edge features) | 0.6638 | 0.6648 | 0.6668 | 0.6631 |
-| Main CV | ResNet-18 (ImageNet pretrained, `10` epochs, best val epoch `6`) | 0.7500 | 0.7724 | 0.7519 | 0.7462 |
-
-Confusion matrices and per-class reports are saved under `artifacts/evaluation/` (`baseline_confusion_matrix.png`, `cv_confusion_matrix.png`, `comparison_summary.json`, and `evaluation_report.md`).
-
-## Free Public Deployment Options
-
-### Option A: Streamlit Community Cloud
-1. Push this repository (including a trained `artifacts/cv/best_model.pt` checkpoint—or configure downloading the checkpoint from Hugging Face Hub/Git LFS if larger than GitHub's file limit—and ensure `artifacts/cv/best_model.pt` is tracked rather than ignored if deploying directly from Git).
-2. Sign in at [share.streamlit.io](https://share.streamlit.io/) and click **New app**.
-3. Select your repository, branch, and set **Main file path** to `src/app/app.py`.
-4. Click **Deploy**. Streamlit Community Cloud automatically installs `requirements.txt`.
-
-### Option B: Hugging Face Spaces (Streamlit SDK)
-1. Create a new Space at [huggingface.co/spaces](https://huggingface.co/spaces) and choose **Streamlit** as the Space SDK.
-2. Push your repository contents (or connect via Git) with `requirements.txt` at the repository root.
-3. Add a small root-level `app.py` entry shim (`from src.app.app import main; main()`) or set `app_file: src/app/app.py` in the Space `README.md` YAML frontmatter.
-4. Upload the trained `best_model.pt` checkpoint via Git LFS or load it from a Hugging Face model repo at startup.
+| Field | Details |
+| --- | --- |
+| Dataset Source / Citation | `Project-AgML/rice_leaf_disease_classification_bd` (Hugging Face, Aman 2025 Bangladesh field images) |
+| Acquisition Helper | `python -m src.models.fetch_dataset` |
+| Number of Classes | 6 (`bacterial_blight`: 116, `brown_spot`: 190, `healthy`: 110, `leaf_blast`: 133, `leaf_scald`: 107, `narrow_brown_spot`: 117) |
+| Total Valid Images | 773 (541 train / 116 val / 116 test in `data/processed/splits_manifest.csv`) |
+| License / Usage Terms | CC-BY-4.0 |
 
 ## AI-Tool Disclosure
 
-The initial folder scaffolding, modular Python starter code, unit test templates, and documentation for this project were generated with AI coding assistance. All code, dataset curation, experimental runs, and model evaluations remain the responsibility of the project team to review, validate, and verify before use.
+This data pipeline documentation and the corresponding validation/splitting starter utilities were drafted with AI coding assistance and reviewed by the project team prior to dataset ingestion.
